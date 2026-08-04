@@ -136,6 +136,22 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
       },
     );
 
+    await context.exposeFunction(
+      '__wctHeadCheck__',
+      async (elements: { tag: string; attributes: { name: string; value: string }[]; text: string }[]) => {
+        const pages = context.pages();
+        const activePage = pages[pages.length - 1];
+        appendManifest({
+          type: 'head',
+          browser: browserName,
+          elements,
+          url: activePage?.url() ?? '',
+          time: new Date().toISOString(),
+        });
+        console.log(`[${browserName}] head確認: ${elements.length}件（title/meta/link/base）`);
+      },
+    );
+
     await context.exposeFunction('__wctToggleRecording__', async () => {
       const pages = context.pages();
       const oldPage = pages[pages.length - 1];
@@ -266,6 +282,10 @@ const TOOLBAR_SCRIPT_BODY = `
     inspectBtn.type = 'button';
     inspectBtn.textContent = '🔍 要素選択 (Alt+I)';
 
+    var headBtn = document.createElement('button');
+    headBtn.type = 'button';
+    headBtn.textContent = '📄 head確認 (Alt+D)';
+
     var hideBtn = document.createElement('button');
     hideBtn.type = 'button';
     hideBtn.textContent = '🙈 隠す (Alt+H)';
@@ -285,6 +305,7 @@ const TOOLBAR_SCRIPT_BODY = `
     panel.appendChild(btn);
     panel.appendChild(recBtn);
     panel.appendChild(inspectBtn);
+    panel.appendChild(headBtn);
     panel.appendChild(hideBtn);
     panel.style.display = 'none';
     document.documentElement.appendChild(panel);
@@ -381,6 +402,7 @@ const TOOLBAR_SCRIPT_BODY = `
       html += '<dt>text</dt><dd>' + (text || '(empty)') + '</dd>';
       infoContent.innerHTML = '<dl style="margin:0">' + html + '</dl>';
       infoBox.style.display = 'block';
+      infoBox.dataset.mode = 'element';
 
       window.__wctInspect__({
         tag: el.tagName.toLowerCase(),
@@ -391,8 +413,63 @@ const TOOLBAR_SCRIPT_BODY = `
       });
     }
 
+    // title/meta/link/base はページ上に見た目を持たないため、クリック選択の
+    // 対象にはできない。ボタン/Alt+D で document.head の内容をまとめて表示する。
+    var HEAD_TAGS = ['title', 'meta', 'link', 'base'];
+
+    function collectHeadInfo() {
+      var els = Array.prototype.filter.call(document.head.children, function (el) {
+        return HEAD_TAGS.indexOf(el.tagName.toLowerCase()) !== -1;
+      });
+      return els.map(function (el) {
+        var attrs = Array.prototype.map.call(el.attributes, function (a) {
+          return { name: a.name, value: a.value };
+        });
+        var tag = el.tagName.toLowerCase();
+        var text = tag === 'title' ? (el.textContent || '').trim() : '';
+        return { tag: tag, attributes: attrs, text: text };
+      });
+    }
+
+    function showHeadInfo() {
+      highlight.style.display = 'none';
+      highlight.classList.remove('__wct_selected__');
+
+      var items = collectHeadInfo();
+      var html = items
+        .map(function (item) {
+          var details = item.attributes
+            .map(function (a) {
+              return a.name + '="' + a.value + '"';
+            })
+            .join('<br>');
+          if (item.text) {
+            details = (details ? details + '<br>' : '') + 'text: ' + item.text;
+          }
+          return '<dt>&lt;' + item.tag + '&gt;</dt><dd>' + (details || '(no attributes)') + '</dd>';
+        })
+        .join('');
+      infoContent.innerHTML =
+        '<dl style="margin:0">' + (html || '<dd>(title/meta/link/base が見つかりません)</dd>') + '</dl>';
+      infoBox.style.display = 'block';
+      infoBox.dataset.mode = 'head';
+      hasSelection = true;
+
+      window.__wctHeadCheck__(items);
+    }
+
+    function toggleHeadInfo() {
+      if (inspecting) stopInspecting();
+      if (hasSelection && infoBox.dataset.mode === 'head') {
+        hideInfo();
+      } else {
+        showHeadInfo();
+      }
+    }
+
     function hideInfo() {
       hasSelection = false;
+      delete infoBox.dataset.mode;
       infoBox.style.display = 'none';
       highlight.style.display = 'none';
       highlight.classList.remove('__wct_selected__');
@@ -432,6 +509,7 @@ const TOOLBAR_SCRIPT_BODY = `
     btn.addEventListener('click', capture);
     recBtn.addEventListener('click', toggleRecording);
     inspectBtn.addEventListener('click', toggleInspecting);
+    headBtn.addEventListener('click', toggleHeadInfo);
     hideBtn.addEventListener('click', function () {
       setHidden(true);
     });
@@ -451,6 +529,9 @@ const TOOLBAR_SCRIPT_BODY = `
       } else if (e.altKey && e.code === 'KeyI') {
         e.preventDefault();
         toggleInspecting();
+      } else if (e.altKey && e.code === 'KeyD') {
+        e.preventDefault();
+        toggleHeadInfo();
       }
     });
   }
