@@ -113,6 +113,29 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
       console.log(`[${browserName}] screenshot: ${fileName}${note ? ` (${note})` : ''}`);
     });
 
+    await context.exposeFunction(
+      '__wctInspect__',
+      async (info: {
+        tag: string;
+        id: string;
+        className: string;
+        attributes: { name: string; value: string }[];
+        text: string;
+      }) => {
+        const pages = context.pages();
+        const activePage = pages[pages.length - 1];
+        appendManifest({
+          type: 'inspect',
+          browser: browserName,
+          ...info,
+          url: activePage?.url() ?? '',
+          time: new Date().toISOString(),
+        });
+        const tagLabel = info.id ? `${info.tag}#${info.id}` : info.tag;
+        console.log(`[${browserName}] inspect: <${tagLabel}>`);
+      },
+    );
+
     await context.exposeFunction('__wctToggleRecording__', async () => {
       const pages = context.pages();
       const oldPage = pages[pages.length - 1];
@@ -203,7 +226,26 @@ const TOOLBAR_SCRIPT_BODY = `
       '  background: #4f8cff; color: #fff; font-size: 12px;' +
       '}' +
       '#__wct_panel__ button:active { background: #3a6fd6; }' +
-      '#__wct_panel__ button.__wct_recording__ { background: #e5484d; }';
+      '#__wct_panel__ button.__wct_recording__ { background: #e5484d; }' +
+      '#__wct_panel__ button.__wct_inspecting__ { background: #2fbf71; }' +
+      '#__wct_inspect_highlight__ {' +
+      '  position: fixed; z-index: 2147483646; pointer-events: none;' +
+      '  border: 2px dashed #2fbf71; box-sizing: border-box; display: none;' +
+      '}' +
+      '#__wct_inspect_highlight__.__wct_selected__ { border-style: solid; }' +
+      '#__wct_inspect_info__ {' +
+      '  position: fixed; left: 12px; top: 12px; z-index: 2147483647; max-width: 320px;' +
+      '  background: rgba(20,20,20,0.9); color: #fff; padding: 10px 12px;' +
+      '  border-radius: 8px; font: 12px/1.5 -apple-system,sans-serif;' +
+      '  box-shadow: 0 2px 8px rgba(0,0,0,0.3); display: none; pointer-events: none;' +
+      '}' +
+      '#__wct_inspect_info__ .__wct_inspect_close__ {' +
+      '  position: absolute; right: 6px; top: 4px; cursor: pointer; border: none;' +
+      '  background: transparent; color: #fff; font-size: 13px; padding: 2px 4px;' +
+      '  pointer-events: auto;' +
+      '}' +
+      '#__wct_inspect_info__ dt { color: #9ad; margin-top: 4px; }' +
+      '#__wct_inspect_info__ dd { margin: 0; word-break: break-all; }';
     document.head.appendChild(style);
 
     var panel = document.createElement('div');
@@ -219,6 +261,10 @@ const TOOLBAR_SCRIPT_BODY = `
 
     var recBtn = document.createElement('button');
     recBtn.type = 'button';
+
+    var inspectBtn = document.createElement('button');
+    inspectBtn.type = 'button';
+    inspectBtn.textContent = '🔍 要素選択 (Alt+I)';
 
     var hideBtn = document.createElement('button');
     hideBtn.type = 'button';
@@ -238,9 +284,28 @@ const TOOLBAR_SCRIPT_BODY = `
     panel.appendChild(input);
     panel.appendChild(btn);
     panel.appendChild(recBtn);
+    panel.appendChild(inspectBtn);
     panel.appendChild(hideBtn);
     panel.style.display = 'none';
     document.documentElement.appendChild(panel);
+
+    // インスペクタの枠線・情報パネルはパネル(__wct_panel__)の子要素にしない。
+    // 撮影直前に __wct_panel__ だけを一時的に隠す処理の影響を受けないようにするため
+    // （＝スクリーンショット・動画にインスペクタの内容がそのまま写り込むようにするため）。
+    var highlight = document.createElement('div');
+    highlight.id = '__wct_inspect_highlight__';
+    document.documentElement.appendChild(highlight);
+
+    var infoBox = document.createElement('div');
+    infoBox.id = '__wct_inspect_info__';
+    var infoClose = document.createElement('button');
+    infoClose.type = 'button';
+    infoClose.className = '__wct_inspect_close__';
+    infoClose.textContent = '✕';
+    var infoContent = document.createElement('div');
+    infoBox.appendChild(infoClose);
+    infoBox.appendChild(infoContent);
+    document.documentElement.appendChild(infoBox);
 
     function capture() {
       window.__wctCapture__(input.value);
@@ -250,6 +315,108 @@ const TOOLBAR_SCRIPT_BODY = `
     function toggleRecording() {
       recBtn.disabled = true;
       window.__wctToggleRecording__();
+    }
+
+    var inspecting = false;
+    var hasSelection = false;
+
+    function updateInspectButton() {
+      inspectBtn.className = inspecting ? '__wct_inspecting__' : '';
+      document.body.style.cursor = inspecting ? 'crosshair' : '';
+    }
+
+    function startInspecting() {
+      inspecting = true;
+      updateInspectButton();
+      // 新しく選択をやり直す際は、前回選択の実線スタイルを一旦解除してホバー中プレビュー
+      // (破線)に戻す。前回選択の情報パネル自体は ✕ で閉じるまで残す。
+      highlight.classList.remove('__wct_selected__');
+      if (!hasSelection) highlight.style.display = 'none';
+    }
+
+    function stopInspecting() {
+      inspecting = false;
+      updateInspectButton();
+      if (!hasSelection) highlight.style.display = 'none';
+    }
+
+    function toggleInspecting() {
+      if (inspecting) {
+        stopInspecting();
+      } else {
+        startInspecting();
+      }
+    }
+
+    function isOwnElement(el) {
+      return !!(el && el.closest && el.closest('#__wct_panel__, #__wct_inspect_highlight__, #__wct_inspect_info__'));
+    }
+
+    function positionHighlight(el) {
+      var rect = el.getBoundingClientRect();
+      highlight.style.left = rect.left + 'px';
+      highlight.style.top = rect.top + 'px';
+      highlight.style.width = rect.width + 'px';
+      highlight.style.height = rect.height + 'px';
+      highlight.style.display = 'block';
+    }
+
+    function showInfo(el) {
+      var attrs = Array.prototype.map.call(el.attributes, function (a) {
+        return { name: a.name, value: a.value };
+      });
+      var text = (el.textContent || '').trim().slice(0, 200);
+
+      var html = '<dt>tag</dt><dd>&lt;' + el.tagName.toLowerCase() + '&gt;</dd>';
+      if (attrs.length) {
+        html +=
+          '<dt>attributes</dt><dd>' +
+          attrs
+            .map(function (a) {
+              return a.name + '="' + a.value + '"';
+            })
+            .join('<br>') +
+          '</dd>';
+      }
+      html += '<dt>text</dt><dd>' + (text || '(empty)') + '</dd>';
+      infoContent.innerHTML = '<dl style="margin:0">' + html + '</dl>';
+      infoBox.style.display = 'block';
+
+      window.__wctInspect__({
+        tag: el.tagName.toLowerCase(),
+        id: el.id || '',
+        className: (el.className && el.className.toString) ? el.className.toString() : '',
+        attributes: attrs,
+        text: text,
+      });
+    }
+
+    function hideInfo() {
+      hasSelection = false;
+      infoBox.style.display = 'none';
+      highlight.style.display = 'none';
+      highlight.classList.remove('__wct_selected__');
+    }
+
+    function onMouseMove(e) {
+      if (!inspecting) return;
+      var el = e.target;
+      if (isOwnElement(el)) return;
+      positionHighlight(el);
+    }
+
+    function onPick(e) {
+      if (!inspecting) return;
+      var el = e.target;
+      if (isOwnElement(el)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      hasSelection = true;
+      positionHighlight(el);
+      highlight.classList.add('__wct_selected__');
+      showInfo(el);
+      inspecting = false;
+      updateInspectButton();
     }
 
     // 非表示中は動画に何も写り込まないよう、代替アイコン等は一切表示しない。
@@ -264,9 +431,13 @@ const TOOLBAR_SCRIPT_BODY = `
 
     btn.addEventListener('click', capture);
     recBtn.addEventListener('click', toggleRecording);
+    inspectBtn.addEventListener('click', toggleInspecting);
     hideBtn.addEventListener('click', function () {
       setHidden(true);
     });
+    infoClose.addEventListener('click', hideInfo);
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('click', onPick, true);
     document.addEventListener('keydown', function (e) {
       if (e.altKey && e.code === 'KeyS') {
         e.preventDefault();
@@ -277,6 +448,9 @@ const TOOLBAR_SCRIPT_BODY = `
       } else if (e.altKey && e.code === 'KeyR') {
         e.preventDefault();
         toggleRecording();
+      } else if (e.altKey && e.code === 'KeyI') {
+        e.preventDefault();
+        toggleInspecting();
       }
     });
   }
