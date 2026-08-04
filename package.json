@@ -6,7 +6,8 @@
   "description": "複数ブラウザでのWeb動作確認補助ツール（スクリーンショット・動画記録）",
   "scripts": {
     "start": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke-test": "tsx src/index.ts --url https://example.com --headless --auto-close-ms 3000"
   },
   "dependencies": {
     "commander": "^12.1.0",
