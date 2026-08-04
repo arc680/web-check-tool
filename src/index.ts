@@ -14,9 +14,17 @@ program
     'chromium'
   )
   .option('-o, --out <dir>', '出力先ディレクトリ', 'output')
+  .option('--headless', '自動テスト用。ウィンドウを表示せずに実行する', false)
+  .option('--auto-close-ms <ms>', '自動テスト用。指定ミリ秒後にウィンドウを閉じたものとして終了する')
   .parse(process.argv);
 
-const opts = program.opts<{ url: string; browsers: string; out: string }>();
+const opts = program.opts<{
+  url: string;
+  browsers: string;
+  out: string;
+  headless: boolean;
+  autoCloseMs?: string;
+}>();
 const browserNames = opts.browsers
   .split(',')
   .map((b) => b.trim())
@@ -34,9 +42,17 @@ console.log(`対象ブラウザ: ${browserNames.join(', ')}`);
 console.log(`URL: ${opts.url}`);
 console.log('各ブラウザウィンドウを閉じると、そのブラウザの記録が終了します。\n');
 
+const autoCloseMs = opts.autoCloseMs !== undefined ? Number(opts.autoCloseMs) : undefined;
+
 await Promise.all(
   browserNames.map((browserName) =>
-    runCapture({ browserName, url: opts.url, outDir: opts.out }).catch((err) => {
+    runCapture({
+      browserName,
+      url: opts.url,
+      outDir: opts.out,
+      headless: opts.headless,
+      autoCloseMs,
+    }).catch((err) => {
       console.error(`[${browserName}] エラー:`, err);
     })
   )

@@ -8,6 +8,10 @@ export interface CaptureOptions {
   browserName: BrowserName;
   url: string;
   outDir: string;
+  /** 手動操作用ではなく自動テスト用。true の場合、実ウィンドウを表示しない。 */
+  headless?: boolean;
+  /** 自動テスト用。指定ミリ秒後に人がウィンドウを閉じたのと同じ扱いでセッションを終了する。 */
+  autoCloseMs?: number;
 }
 
 const engines: Record<BrowserName, BrowserType> = { chromium, firefox, webkit };
@@ -22,7 +26,7 @@ function formatLocalTimestamp(date: Date): string {
 }
 
 export async function runCapture(opts: CaptureOptions): Promise<void> {
-  const { browserName, url, outDir } = opts;
+  const { browserName, url, outDir, headless = false, autoCloseMs } = opts;
   const timestamp = formatLocalTimestamp(new Date());
   const sessionDir = path.join(outDir, browserName, timestamp);
   const shotsDir = path.join(sessionDir, 'screenshots');
@@ -39,7 +43,7 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
 
   // Cookie等のプロファイル情報をディスクに残さないよう、永続プロファイル
   // (launchPersistentContext) ではなく使い捨てコンテキストを使う。
-  const browser = await engine.launch({ headless: false });
+  const browser = await engine.launch({ headless });
 
   let shotCount = 0;
   let clipCount = 0;
@@ -149,6 +153,10 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
   await openSession(url, false, resolveEnded);
 
   console.log(`[${browserName}] 起動しました。出力先: ${sessionDir}`);
+
+  if (autoCloseMs !== undefined) {
+    setTimeout(resolveEnded, autoCloseMs);
+  }
 
   // 使い捨てコンテキストは持続プロファイルと異なり、ウィンドウを閉じても
   // ブラウザプロセスが自動終了しないため、ページ側のクローズを合図に
