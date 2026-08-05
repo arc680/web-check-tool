@@ -1,6 +1,7 @@
-import { chromium, firefox, webkit, type BrowserType, type BrowserContext, type Page } from 'playwright';
+import { chromium, firefox, webkit, type BrowserType, type BrowserContext, type Page, type BrowserContextOptions } from 'playwright';
 import path from 'node:path';
 import fs from 'node:fs';
+import type { DeviceProfile } from './devices.js';
 
 export type BrowserName = 'chromium' | 'firefox' | 'webkit';
 
@@ -8,10 +9,31 @@ export interface CaptureOptions {
   browserName: BrowserName;
   url: string;
   outDir: string;
+  /** 端末種別ごとの表示確認用。viewport・userAgent等をこの内容でコンテキストに反映する。 */
+  deviceName: string;
+  device: DeviceProfile;
   /** 手動操作用ではなく自動テスト用。true の場合、実ウィンドウを表示しない。 */
   headless?: boolean;
   /** 自動テスト用。指定ミリ秒後に人がウィンドウを閉じたのと同じ扱いでセッションを終了する。 */
   autoCloseMs?: number;
+}
+
+// Firefoxは isMobile/hasTouch によるモバイルエミュレーションに対応していないため
+// (指定するとコンテキスト生成時にエラーになる)、Firefoxではviewport/userAgent/
+// deviceScaleFactorのみを反映し、isMobile/hasTouchは適用しない。
+function buildContextOptions(browserName: BrowserName, device: DeviceProfile): BrowserContextOptions {
+  const options: BrowserContextOptions = {
+    viewport: device.viewport,
+    deviceScaleFactor: device.deviceScaleFactor,
+  };
+  if (device.userAgent) {
+    options.userAgent = device.userAgent;
+  }
+  if (browserName !== 'firefox') {
+    options.isMobile = device.isMobile;
+    options.hasTouch = device.hasTouch;
+  }
+  return options;
 }
 
 const engines: Record<BrowserName, BrowserType> = { chromium, firefox, webkit };
@@ -26,9 +48,9 @@ function formatLocalTimestamp(date: Date): string {
 }
 
 export async function runCapture(opts: CaptureOptions): Promise<void> {
-  const { browserName, url, outDir, headless = false, autoCloseMs } = opts;
+  const { browserName, url, outDir, deviceName, device, headless = false, autoCloseMs } = opts;
   const timestamp = formatLocalTimestamp(new Date());
-  const sessionDir = path.join(outDir, browserName, timestamp);
+  const sessionDir = path.join(outDir, browserName, deviceName, timestamp);
   const shotsDir = path.join(sessionDir, 'screenshots');
   const videoDir = path.join(sessionDir, 'video');
   fs.mkdirSync(shotsDir, { recursive: true });
@@ -60,11 +82,12 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
     appendManifest({
       type: 'video',
       browser: browserName,
+      device: deviceName,
       file: clipName,
       url: finalUrl,
       time: new Date().toISOString(),
     });
-    console.log(`[${browserName}] 録画を保存しました: ${clipName}`);
+    console.log(`[${browserName}/${deviceName}] 録画を保存しました: ${clipName}`);
   };
 
   let activeContext: BrowserContext | undefined;
@@ -75,13 +98,11 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
   // 録画ボタン/Alt+R が押されるたびに同じURLで新しいコンテキスト・ページに切り替えて
   // recordVideo の有無を切り替える（ページはリロードされ、フォーム入力等の状態は失われる）。
   async function openSession(startUrl: string, recording: boolean, onEnded: () => void): Promise<void> {
+    const contextOptions = buildContextOptions(browserName, device);
     const context = await browser.newContext(
       recording
-        ? {
-            viewport: { width: 1280, height: 800 },
-            recordVideo: { dir: videoDir, size: { width: 1280, height: 800 } },
-          }
-        : { viewport: { width: 1280, height: 800 } },
+        ? { ...contextOptions, recordVideo: { dir: videoDir, size: device.viewport } }
+        : contextOptions,
     );
 
     await context.exposeFunction('__wctCapture__', async (note: string) => {
@@ -105,12 +126,13 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
       appendManifest({
         type: 'screenshot',
         browser: browserName,
+        device: deviceName,
         file: fileName,
         note: note ?? '',
         url: activePage.url(),
         time: new Date().toISOString(),
       });
-      console.log(`[${browserName}] screenshot: ${fileName}${note ? ` (${note})` : ''}`);
+      console.log(`[${browserName}/${deviceName}] screenshot: ${fileName}${note ? ` (${note})` : ''}`);
     });
 
     await context.exposeFunction(
@@ -127,12 +149,13 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
         appendManifest({
           type: 'inspect',
           browser: browserName,
+          device: deviceName,
           ...info,
           url: activePage?.url() ?? '',
           time: new Date().toISOString(),
         });
         const tagLabel = info.id ? `${info.tag}#${info.id}` : info.tag;
-        console.log(`[${browserName}] inspect: <${tagLabel}>`);
+        console.log(`[${browserName}/${deviceName}] inspect: <${tagLabel}>`);
       },
     );
 
@@ -144,11 +167,12 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
         appendManifest({
           type: 'head',
           browser: browserName,
+          device: deviceName,
           elements,
           url: activePage?.url() ?? '',
           time: new Date().toISOString(),
         });
-        console.log(`[${browserName}] head確認: ${elements.length}件（title/meta/link/base）`);
+        console.log(`[${browserName}/${deviceName}] head確認: ${elements.length}件（title/meta/link/base）`);
       },
     );
 
@@ -180,7 +204,7 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
     activeRecording = recording;
 
     if (recording) {
-      console.log(`[${browserName}] 録画を開始しました。`);
+      console.log(`[${browserName}/${deviceName}] 録画を開始しました。`);
     }
   }
 
@@ -191,7 +215,7 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
 
   await openSession(url, false, resolveEnded);
 
-  console.log(`[${browserName}] 起動しました。出力先: ${sessionDir}`);
+  console.log(`[${browserName}/${deviceName}] 起動しました。出力先: ${sessionDir}`);
 
   if (autoCloseMs !== undefined) {
     setTimeout(resolveEnded, autoCloseMs);
@@ -210,7 +234,7 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
   }
   await browser.close().catch(() => {});
 
-  console.log(`[${browserName}] 終了しました。`);
+  console.log(`[${browserName}/${deviceName}] 終了しました。`);
 }
 
 // addInitScript に渡す前提で、tsx/esbuild によるヘルパー注入 (__name 等) を避けるため
