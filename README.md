@@ -26,13 +26,66 @@ npm start -- --url https://example.com --browsers chromium,firefox,webkit
 npm start -- -u https://example.com -b chromium,firefox
 ```
 
+デバイス種別（UAで表示を切り替えているサイトの確認用）を指定する場合:
+
+```bash
+npm start -- -u https://example.com -b chromium -d desktop,iphone,android
+```
+
 | オプション | 説明 | デフォルト |
 |---|---|---|
 | `-u, --url` | 開始URL（必須） | - |
 | `-b, --browsers` | カンマ区切りのブラウザ種別 (`chromium`,`firefox`,`webkit`) | `chromium` |
+| `-d, --devices` | カンマ区切りのデバイス種別（`devices.config.json` に定義したキー） | `desktop` |
+| `--device-config` | デバイス種別の設定ファイルパス | `devices.config.json` |
 | `-o, --out` | 出力先ディレクトリ | `output` |
 | `--headless` | 自動テスト用。ウィンドウを表示せずに実行する | `false` |
 | `--auto-close-ms` | 自動テスト用。指定ミリ秒後にウィンドウを閉じたものとして終了する | - |
+
+指定したブラウザ種別×デバイス種別の全組み合わせぶんウィンドウが立ち上がります
+（例: `-b chromium,firefox -d desktop,iphone` なら4ウィンドウ）。
+
+### デバイス種別の設定ファイル (`devices.config.json`)
+
+サイトの多くはUser-Agentの内容でPC/スマートフォン/タブレット向けの表示を切り替えているため、
+このツールでは各デバイスのUser-Agent・ビューポートサイズ等をコンテキスト生成時に反映することで
+実機に近い表示を確認できます。設定はリポジトリ直下の `devices.config.json` で管理します。
+
+```json
+{
+  "desktop": {
+    "label": "Desktop",
+    "userAgent": null,
+    "viewport": { "width": 1280, "height": 800 },
+    "deviceScaleFactor": 1,
+    "isMobile": false,
+    "hasTouch": false
+  },
+  "iphone": {
+    "label": "iPhone (Safari)",
+    "userAgent": "Mozilla/5.0 (iPhone; ...) ... Safari/604.1",
+    "viewport": { "width": 393, "height": 852 },
+    "deviceScaleFactor": 3,
+    "isMobile": true,
+    "hasTouch": true
+  }
+}
+```
+
+| フィールド | 説明 |
+|---|---|
+| `label` | 省略可。ログ等での表示名（省略時はキー名を使用） |
+| `userAgent` | 送信するUser-Agent文字列。`null` の場合、起動したブラウザエンジンのデフォルトUAをそのまま使う |
+| `viewport` | `{ "width": number, "height": number }` |
+| `deviceScaleFactor` | デバイスピクセル比 |
+| `isMobile` | モバイル向けのビューポート挙動（`meta viewport` の解釈等）を有効にするか |
+| `hasTouch` | タッチイベントを有効にするか |
+
+キーを自由に追加・編集して、確認したい端末（例: 特定のAndroid機種、Android タブレット等）を
+増やせます。`isMobile`・`hasTouch` はFirefoxでは対応していないため、Firefoxで起動した場合は
+自動的に無視されます（`viewport`・`userAgent`・`deviceScaleFactor` は反映されます）。
+
+デフォルトの設定ファイルとは別のファイルを使いたい場合は `--device-config <path>` で指定できます。
 
 実行すると指定したブラウザの数だけウィンドウが立ち上がります。各ウィンドウ右下の
 操作パネルはデフォルトで非表示になっており、Alt+H で呼び出すと以下の操作が可能です。
@@ -70,7 +123,7 @@ npm start -- -u https://example.com -b chromium,firefox
 
 ```
 output/
-  chromium/2026-08-04T21-00-00-000/
+  chromium/desktop/2026-08-04T21-00-00-000/
     screenshots/
       shot-001.png
       shot-002.png
@@ -78,13 +131,15 @@ output/
       clip-001.webm
       clip-002.webm
     manifest.jsonl   # 各スクリーンショット・録画クリップ・要素選択・head確認のメモ・URL・時刻
-  firefox/2026-08-04T21-00-05-000/
+  chromium/iphone/2026-08-04T21-00-00-010/
+    ...
+  firefox/desktop/2026-08-04T21-00-05-000/
     ...
 ```
 
-ブラウザ・セッションごとにディレクトリが分かれるため、複数回・複数ブラウザで実施しても
-結果が混ざりません。プロファイルはディスクに保存しないため、`output` には撮影結果
-（画像・動画）のみが残ります。
+ブラウザ・デバイス種別・セッションごとにディレクトリが分かれるため、複数回・複数ブラウザ・
+複数デバイス種別で実施しても結果が混ざりません。プロファイルはディスクに保存しないため、
+`output` には撮影結果（画像・動画）のみが残ります。
 
 ディレクトリ名のタイムスタンプは実行環境のローカル時刻（OSのタイムゾーン設定）を使用します。
 
