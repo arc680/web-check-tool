@@ -21,11 +21,18 @@ export interface CaptureOptions {
 // Firefoxは isMobile/hasTouch によるモバイルエミュレーションに対応していないため
 // (指定するとコンテキスト生成時にエラーになる)、Firefoxではviewport/userAgent/
 // deviceScaleFactorのみを反映し、isMobile/hasTouchは適用しない。
-function buildContextOptions(browserName: BrowserName, device: DeviceProfile): BrowserContextOptions {
+function buildContextOptions(
+  browserName: BrowserName,
+  device: DeviceProfile,
+  storageState?: BrowserContextOptions['storageState'],
+): BrowserContextOptions {
   const options: BrowserContextOptions = {
     viewport: device.viewport,
     deviceScaleFactor: device.deviceScaleFactor,
   };
+  if (storageState) {
+    options.storageState = storageState;
+  }
   if (device.userAgent) {
     options.userAgent = device.userAgent;
   }
@@ -65,6 +72,10 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
 
   // Cookie等のプロファイル情報をディスクに残さないよう、永続プロファイル
   // (launchPersistentContext) ではなく使い捨てコンテキストを使う。
+  // ただし録画ON/OFF切替時 (openSession の呼び直し) に限り、直前のコンテキストの
+  // storageState をメモリ上で引き継ぎ、ログイン状態等のセッションが毎回リセット
+  // されないようにする。ディスクには書き出さないため、npm start をやり直した
+  // 場合や他ブラウザ/デバイスのセッションには一切引き継がれない。
   const browser = await engine.launch({ headless });
 
   let shotCount = 0;
@@ -97,8 +108,13 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
   // Playwright には「既存ページを継続したまま録画だけ後から開始/停止する」公式APIが無いため、
   // 録画ボタン/Alt+R が押されるたびに同じURLで新しいコンテキスト・ページに切り替えて
   // recordVideo の有無を切り替える（ページはリロードされ、フォーム入力等の状態は失われる）。
-  async function openSession(startUrl: string, recording: boolean, onEnded: () => void): Promise<void> {
-    const contextOptions = buildContextOptions(browserName, device);
+  async function openSession(
+    startUrl: string,
+    recording: boolean,
+    onEnded: () => void,
+    storageState?: BrowserContextOptions['storageState'],
+  ): Promise<void> {
+    const contextOptions = buildContextOptions(browserName, device, storageState);
     const context = await browser.newContext(
       recording
         ? { ...contextOptions, recordVideo: { dir: videoDir, size: device.viewport } }
@@ -184,7 +200,11 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
       const wasRecording = recording;
       oldPage.off('close', onEnded);
 
-      await openSession(nextUrl, !wasRecording, onEnded);
+      // 録画切替のためだけに新規コンテキストへ切り替わっても、Cookie/localStorage
+      // 等のセッションが失われないよう、切替直前の状態を引き継ぐ。
+      const storageState = await context.storageState().catch(() => undefined);
+
+      await openSession(nextUrl, !wasRecording, onEnded, storageState);
 
       if (wasRecording) {
         await saveClip(context, oldPage);
