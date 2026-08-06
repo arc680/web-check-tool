@@ -320,8 +320,8 @@ const TOOLBAR_SCRIPT_BODY = `
 
     var btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = '📸 撮影 (Alt+S / 表示範囲のみAlt+Shift+S)';
-    btn.title = 'クリックまたはAlt+S: フルページ撮影 / Shift+クリックまたはAlt+Shift+S: 表示範囲のみ撮影';
+    btn.textContent = '📸 撮影 (Alt+S / フルページはAlt+Shift+S)';
+    btn.title = 'クリックまたはAlt+S: 表示範囲のみ撮影 / Shift+クリックまたはAlt+Shift+S: フルページ撮影';
 
     var recBtn = document.createElement('button');
     recBtn.type = 'button';
@@ -555,7 +555,7 @@ const TOOLBAR_SCRIPT_BODY = `
     }
 
     btn.addEventListener('click', function (e) {
-      capture(!e.shiftKey);
+      capture(e.shiftKey);
     });
     recBtn.addEventListener('click', toggleRecording);
     inspectBtn.addEventListener('click', toggleInspecting);
@@ -569,7 +569,7 @@ const TOOLBAR_SCRIPT_BODY = `
     document.addEventListener('keydown', function (e) {
       if (e.altKey && e.code === 'KeyS') {
         e.preventDefault();
-        capture(!e.shiftKey);
+        capture(e.shiftKey);
       } else if (e.altKey && e.code === 'KeyH') {
         e.preventDefault();
         toggleHidden();
