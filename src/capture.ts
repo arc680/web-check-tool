@@ -121,7 +121,7 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
         : contextOptions,
     );
 
-    await context.exposeFunction('__wctCapture__', async (note: string) => {
+    await context.exposeFunction('__wctCapture__', async (note: string, fullPage: boolean) => {
       shotCount += 1;
       const fileName = `shot-${String(shotCount).padStart(3, '0')}.png`;
       const pages = context.pages();
@@ -134,7 +134,7 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
         panel.style.display = 'none';
         return prev;
       });
-      await activePage.screenshot({ path: path.join(shotsDir, fileName), fullPage: true });
+      await activePage.screenshot({ path: path.join(shotsDir, fileName), fullPage });
       await activePage.evaluate((prev) => {
         const panel = document.getElementById('__wct_panel__');
         if (panel) panel.style.display = prev ?? '';
@@ -144,11 +144,14 @@ export async function runCapture(opts: CaptureOptions): Promise<void> {
         browser: browserName,
         device: deviceName,
         file: fileName,
+        mode: fullPage ? 'full-page' : 'viewport',
         note: note ?? '',
         url: activePage.url(),
         time: new Date().toISOString(),
       });
-      console.log(`[${browserName}/${deviceName}] screenshot: ${fileName}${note ? ` (${note})` : ''}`);
+      console.log(
+        `[${browserName}/${deviceName}] screenshot (${fullPage ? 'full-page' : 'viewport'}): ${fileName}${note ? ` (${note})` : ''}`,
+      );
     });
 
     await context.exposeFunction(
@@ -317,7 +320,8 @@ const TOOLBAR_SCRIPT_BODY = `
 
     var btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = '📸 撮影 (Alt+S)';
+    btn.textContent = '📸 撮影 (Alt+S / フルページはAlt+Shift+S)';
+    btn.title = 'クリックまたはAlt+S: 表示範囲のみ撮影 / Shift+クリックまたはAlt+Shift+S: フルページ撮影';
 
     var recBtn = document.createElement('button');
     recBtn.type = 'button';
@@ -372,8 +376,8 @@ const TOOLBAR_SCRIPT_BODY = `
     infoBox.appendChild(infoContent);
     document.documentElement.appendChild(infoBox);
 
-    function capture() {
-      window.__wctCapture__(input.value);
+    function capture(fullPage) {
+      window.__wctCapture__(input.value, fullPage);
       input.value = '';
     }
 
@@ -550,7 +554,9 @@ const TOOLBAR_SCRIPT_BODY = `
       setHidden(panel.style.display !== 'none');
     }
 
-    btn.addEventListener('click', capture);
+    btn.addEventListener('click', function (e) {
+      capture(e.shiftKey);
+    });
     recBtn.addEventListener('click', toggleRecording);
     inspectBtn.addEventListener('click', toggleInspecting);
     headBtn.addEventListener('click', toggleHeadInfo);
@@ -563,7 +569,7 @@ const TOOLBAR_SCRIPT_BODY = `
     document.addEventListener('keydown', function (e) {
       if (e.altKey && e.code === 'KeyS') {
         e.preventDefault();
-        capture();
+        capture(e.shiftKey);
       } else if (e.altKey && e.code === 'KeyH') {
         e.preventDefault();
         toggleHidden();
